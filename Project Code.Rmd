@@ -1,0 +1,379 @@
+---
+title: "Project 2 EDA"
+author: "Adam Gehr"
+date: "`r Sys.Date()`"
+output: word_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Libraries
+```{r}
+library(tidyverse)
+library(patchwork)
+```
+
+# Read in data
+```{r}
+treatments <- read_csv("C:\\Users\\ajgeh\\OneDrive\\Fall 2025\\Applied Linear Models\\Projects\\Project 2\\HIV.treatments.csv")[, -1]
+```
+
+# Convert data types
+```{r}
+treatments$hemo <- as.factor(treatments$hemo)
+treatments$homo <- as.factor(treatments$homo)
+treatments$drugs <- as.factor(treatments$drugs)
+treatments$race <- as.factor(treatments$race)
+treatments$gender <- as.factor(treatments$gender)
+treatments$treat2 <- as.factor(treatments$treat2)
+treatments$symptom <- as.factor(treatments$symptom)
+```
+
+
+# Response variables
+```{r}
+# Create improvement ratio for Q1 response
+treatments$cd4_diff <- treatments$cd4.20 - treatments$cd4
+
+# Create long-term benefit ratio for Q2 response
+treatments$cd4_longterm <- treatments$cd4.96 - treatments$cd4.20
+```
+Created response variables are both approximately normally distributed (with a few high outliers)
+
+# Investigate outliers
+Q1: There are a few infinite ratios because of missing baseline cd4; we will have to remove these observations. Several patients have ratios above 3, but they appear to be valid observations (leave them in).
+
+Q2: Patients who dropped out of the study (death or other reasons) do not have a cd4.96 value, therefore, they do not have a ratio. Investigate how many observations we lose but plan to remove these patients from consideration for second model.
+
+# Missing data
+```{r}
+# Remove patients with missing baseline cd4 (Q1)
+treatments1 <- treatments |> 
+  filter(pidnum != 30134,
+         pidnum != 30137,
+         pidnum != 140744)
+treatments1 <- treatments1[, -29]
+
+# How many missing values left? (not including cd4.96)
+sum(is.na(treatments1[, -c(21, 28)]))
+
+# Remove patients with no cd4 at 96 weeks
+treatments2 <- treatments |> 
+  filter(nocd4.96 == 1)
+treatments2 <- treatments2[, -28]
+
+# Remove outlier patient and missing baseline cd4 (Q2)
+treatments2 <- treatments2 |> 
+  filter(pidnum != 30134,
+         pidnum != 30137,
+         pidnum != 140744,
+         pidnum != 310712)
+
+# How many missing values left?
+sum(is.na(treatments2))
+
+# Plot responses
+p1 <- treatments1 |> 
+  ggplot(aes(x = cd4_diff)) +
+  geom_histogram(bins = 25, col = "orangered4", fill = "coral3") +
+  labs(x = "CD4 Difference (20 Weeks - Baseline)",
+       y = "Number of Patients") +
+  theme_bw() +
+  theme(axis.title = element_text(size = 14))
+
+p2 <- treatments2 |> 
+  ggplot(aes(x = cd4_longterm)) +
+  geom_histogram(bins = 25, col = "orangered4", fill = "coral3") +
+  labs(x = "CD4 Difference (96 - 20 Weeks)",
+       y = "Number of Patients") +
+  theme_bw() +
+  theme(axis.title = element_text(size = 14))
+
+(p1 + p2) +
+  plot_annotation(title = "Response Ratio Distributions",
+                  theme = theme(plot.title = element_text(size = 16)))
+```
+For first model, there are no missing values that we care about after removing the patients with no cd4 baseline.
+
+For the second model, about 900 patients dropped out of the study before 96 weeks. Although we lose some information by removing these observations, we struggle to measure long-term benefit for these individuals without their 96-week measurements (we still have a decent number of observations). We are limited in using this as a proxy, even some of the recorded cd4.96 values are questionable (not sure if they are valid or not)
+
+# Investigate Karnofsky scale
+```{r}
+# Histogram of karnof
+treatments1 |> 
+  ggplot(aes(x = karnof)) +
+  geom_histogram(binwidth = 10) +
+  theme(plot.title = element_text(size = 16),
+        axis.title = element_text(size = 14))
+
+summary(treatments1$karnof)
+```
+Karnofsky score does not appear to be a good indicator of baseline. Score ranges from 0-100, but most patients in the dataset are at a score of 100 (or at least very close to it). Use baseline cd4 instead?
+
+# Investigate baseline cd4
+```{r}
+# Histogram of cd4
+treatments1 |> 
+  ggplot(aes(x = cd4)) +
+  geom_histogram(col = "orangered4", fill = "coral3") +
+  labs(x = "Baseline CD4 Count",
+       y = "Number of Patients",
+       title = "Distribution of Baseline CD4") +
+  theme_bw() +
+  theme(plot.title = element_text(size = 16),
+        axis.title = element_text(size = 14))
+```
+For Q1, plan to use cd4 baseline as a proxy for disease stage at start of treatment.
+
+# Measuring prior extent of treatment
+There are a few options here...
+
+oprior
+a30 - probably not very helpful
+aprior - 1 for every observation (probably an error?)
+predays
+hist
+hist2
+
+How are these related?
+```{r}
+# oprior, aprior, and hist
+sum(treatments1$oprior == treatments1$hist | treatments1$aprior == treatments1$hist)
+
+# predays vs cd4 ratio
+treatments1 |> 
+  ggplot(aes(x = predays, y = cd4_ratio)) +
+  geom_point(col = "coral3", alpha = 0.5) +
+  labs(x = "Days of Prior HIV Treatment",
+       y = "CD4 Progress Ratio",
+       title = "Prior Treatment vs. CD4 Ratio at 20 Weeks") +
+  theme_bw() +
+  theme(plot.title = element_text(size = 16),
+        axis.title = element_text(size = 14))
+
+```
+oprior, aprior, and hist all largely measure the same thing
+
+predays is a much more specific measure than hist2, although there could be problems with zero-inflated continuous predictor - plan on using predays
+
+# Possible interactions to include
+```{r}
+# Demographic & baseline?
+p1 <- treatments1 |> 
+  ggplot(aes(x = cd4, y = cd4_diff, color = gender)) +
+  geom_point(alpha = 0.5) +
+  geom_smooth() +
+  labs(x = "",
+       y = "CD4 Cell Increase",
+       color = "Gender") +
+  theme_bw() +
+  theme(axis.title = element_text(size = 12)) +
+  scale_color_manual(values = c("black", "steelblue"), labels = c("Female", "Male"))
+
+p2 <- treatments1 |> 
+  ggplot(aes(x = cd4, y = cd4_diff, color = race)) +
+  geom_point(alpha = 0.5) +
+  geom_smooth() +
+  labs(x = "Baseline CD4 Count",
+       y = "CD4 Cell Increase",
+       color = "Race") +
+  theme_bw() +
+  theme(axis.title = element_text(size = 12)) +
+  scale_color_manual(values = c("darkseagreen4", "khaki3"), labels = c("White", "Non-White"))
+
+# Demographic & history?
+p3 <- treatments1 |> 
+  ggplot(aes(x = predays, y = cd4_diff, color = gender)) +
+  geom_point(alpha = 0.5) +
+  geom_smooth() +
+  labs(x = "",
+       y = "",
+       color = "Gender") +
+  theme_bw() +
+  theme(axis.title = element_text(size = 12)) +
+  scale_color_manual(values = c("black", "steelblue"), labels = c("Female", "Male"))
+
+p4 <- treatments1 |> 
+  ggplot(aes(x = predays, y = cd4_diff, color = race)) +
+  geom_point(alpha = 0.5) +
+  labs(x = "Days of Prior HIV Treatment",
+       y = "",
+       color = "Race") +
+  geom_smooth() +
+  theme_bw() +
+  theme(axis.title = element_text(size = 12)) +
+  scale_color_manual(values = c("darkseagreen4", "khaki3"), labels = c("White", "Non-White"))
+
+(p1 + p3) / (p2 + p4) +
+  plot_annotation(title = "Demographic Interaction Exploration",
+                  theme = theme(plot.title = element_text(size = 16))) +
+  plot_layout(guides = "collect")
+```
+Demographic information does not appear to change distributions within either of the covariates of interest for Q1
+
+```{r}
+# Interaction between baseline and prior treatment? Q1
+p1 <- treatments1 |> 
+  filter(predays == 0) |> 
+  ggplot(aes(x = cd4, y = cd4_diff)) +
+  geom_point(alpha = 0.5, col = "coral3") +
+  labs(x = "Baseline CD4 Count",
+       y = "20-Week Difference") +
+  annotate("text", x = 900, y = 400, label = "Patients with\nno prior HIV treatment") +
+  theme_bw() +
+  theme(axis.title = element_text(size = 14))
+
+p2 <- treatments1 |> 
+  filter(predays != 0) |> 
+  ggplot(aes(x = cd4, y = cd4_diff)) +
+  geom_point(alpha = 0.5, col = "coral3") +
+  labs(x = "Baseline CD4 Count",
+       y = "20-Week Difference") +
+  annotate("text", x = 675, y = 550, label = "Patients with\nprior HIV treatment") +
+  theme_bw() +
+  theme(axis.title = element_text(size = 14))
+
+p3 <- treatments1 |> 
+  ggplot(aes(x = predays, y = cd4_diff)) +
+  geom_point(col = "coral3", alpha = 0.5) +
+  labs(x = "Days of Prior HIV Treatment",
+       y = "20-Week Difference") +
+  theme_bw() +
+  theme(plot.title = element_text(size = 16),
+        axis.title = element_text(size = 14))
+
+p4 <- treatments2 |> 
+  ggplot(aes(x = cd4, y = cd4_longterm)) +
+  geom_point(col = "coral3", alpha = 0.5) +
+  labs(x = "Baseline CD4 Count",
+       y = "96-Week Difference") +
+  theme_bw() +
+  theme(plot.title = element_text(size = 16),
+        axis.title = element_text(size = 14))
+
+(p1 + p2)/(p3 + p4) +
+  plot_annotation(title = "Primary Covariate Relationships with Treatment Response",
+                  theme = theme(plot.title = element_text(size = 16))) +
+  plot_layout(guides = "collect")
+```
+It appears possible that the impact of a patient's baseline CD4 cell count on treatment response may have some dependence on the patient's treatment history
+
+```{r}
+# Remove outlier because of potential data input error
+treatments2 <- treatments2 |> 
+  filter(pidnum != 310712)
+
+# Interaction between baseline and treatment type? Q2
+treatments2 |> 
+  ggplot(aes(x = cd4, y = cd4_longterm, color = treat2)) +
+  geom_point(alpha = 0.5) +
+  geom_smooth(se = FALSE) +
+  labs(x = "Baseline CD4 Count",
+       y = "Long-Term CD4 Difference",
+       title = "Treatment & Baseline's Impact on Prolonged Benefit",
+       color = "Treatment Type") +
+  theme_bw() +
+  theme(plot.title = element_text(size = 16),
+        axis.title = element_text(size = 14)) +
+  scale_color_manual(values = c("slategray2", "palegreen4", "orange2", "orchid3"))
+
+```
+
+There doesn't appear to be a strong linear relationship between baseline and long-term benefit, even with an interaction for the treatment type.
+
+# Estimate variances?
+The constant variance assumption should roughly hold for both models. The ratios of cd4 at 20 weeks or 96 weeks compared to the baseline may vary more for patients with a higher baseline count. These patients could improve a lot, stay about the same, or decline a lot in their HIV severity. For patients with lower counts, however, there may not be as much leeway for them to decline from the baseline. There may be a more condensed range of ratios that reflect slight improvement or no change at 20 weeks or at 96 weeks.
+
+
+# Question 1 model
+```{r}
+# Fit model to answer first question of interest
+q1_mod <- lm(cd4_diff ~ age + wt + drugs + race + gender + symptom + treat2 + cd8 + cd4*predays + cd4*a30, data = treatments1)
+
+summary(q1_mod)
+```
+
+# Question 2 model
+```{r}
+# Fit model to answer second question of interest
+q2_mod <- lm(cd4_longterm ~ age + wt + drugs + race + gender + symptom + predays + cd8 + cd4 + treat2 + a30, data = treatments2)
+
+summary(q2_mod)
+```
+
+# Diagnostic plots
+```{r}
+diagnostics <- function(lin_mod){
+  # Libraries
+  library(car)
+  library(MASS)
+  
+  # Set up plotting window
+  par(mfrow = c(2,2))
+  
+  # Residuals vs. Fitted
+  standard_res <- rstandard(lin_mod)
+  plot(lin_mod$fitted.values, standard_res,
+       xlab = "Fitted Values", ylab = "Standardized Residuals", main = "Fitted Values vs. Standardized Residuals",
+       col = adjustcolor("navy", alpha.f = 0.5), pch = 16)
+  abline(a = -2, b = 0, col = "red", lty = "dashed")
+  abline(a = 2, b = 0, col = "red", lty = "dashed")
+  
+  # QQ Plot
+  qqPlot(standard_res,
+         xlab = "Theoretical Quantiles", ylab = "Standardized Residuals", 
+         main = "QQ Plot",
+         col = "navy", pch = 16)
+  
+  # Studentized residuals fitted
+  student_res <- studres(lin_mod)
+  plot(lin_mod$fitted.values, student_res,
+       xlab = "Fitted Values", ylab = "Studentized Residuals", 
+       main = "Fitted Values vs. Studentized Residuals",
+       col = adjustcolor("navy", alpha.f = 0.5), pch = 16,
+       ylim = c(-3.5, 3.5))
+  abline(a = qnorm(0.05/(2*length(lin_mod$fitted.values))), b = 0, 
+         col = "red", lty = "dashed")
+  abline(a = qnorm(1 - 0.05/(2*length(lin_mod$fitted.values))), b = 0, 
+         col = "red", lty = "dashed")
+  
+  # Residuals vs. leverage
+  plot(lin_mod, which = 5, 
+       main = "Standardized Residuals vs. Leverage", 
+       caption = "",
+       col = adjustcolor("navy", alpha.f = 0.5), pch = 16)
+  
+  
+  
+  # Reset plotting window
+  par(mfrow = c(1,1))
+  
+}
+```
+
+```{r, fig.height = 7.5, fig.width = 7.5}
+diagnostics(q1_mod)
+```
+
+Diagnostics generally look to validate regression assumptions for model to answer first question.
+
+```{r, fig.height = 7.5, fig.width = 7.5}
+diagnostics(q2_mod)
+```
+
+Diagnostics generally look to validate regression assumptions for model to answer first question.
+
+# Q1 Partial F-test
+```{r}
+# Build reduced model
+q1_reduced1 <- lm(cd4_diff ~ age + wt + hemo + homo + drugs + race + gender + symptom + treat2, data = treatments1)
+
+# Partial F-test
+anova(q1_reduced1, q1_mod)
+
+# Bonferroni correction for multiple testing issue
+
+```
+
